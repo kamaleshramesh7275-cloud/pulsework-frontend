@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiUrl } from '../api';
 import { Task, TaskPriority, TaskStatus } from '../types';
 
 interface TaskDetailScreenProps {
@@ -205,7 +205,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
                 <div className="attachment-meta">
                   {att.url ? (
                     <a
-                      href={att.url}
+                      href={apiUrl(att.url)}
                       target="_blank"
                       rel="noreferrer"
                       className="attachment-name"
