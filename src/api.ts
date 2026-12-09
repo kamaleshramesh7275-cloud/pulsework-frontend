@@ -1,5 +1,6 @@
 const TOKEN_KEY = 'pulseworks_token';
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const DEFAULT_TIMEOUT_MS = 35000;
 
 export function apiUrl(path: string): string {
   if (!path) return API_BASE;
@@ -19,7 +20,11 @@ export function setToken(token: string | null) {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<T> {
   const token = getToken();
   const headers = new Headers(options.headers || {});
   if (token) {
@@ -29,20 +34,45 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(apiUrl(path), { ...options, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(apiUrl(path), {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data as T;
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(
+        'Server took too long to respond (Render may still be waking up). Please try again.'
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as T;
 }
 
 export const api = {
-  login: (email: string, password: string) =>
-    request<{ token: string; user: any; workspace: any }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
+  health: () =>
+    request<{ ok: boolean; database: string }>('/api/health', {}, 45000),
+
+  login: (identifier: string, password: string) =>
+    request<{ token: string; user: any; workspace: any; permissions?: string[] }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email: identifier, username: identifier, password }),
+      },
+      45000
+    ),
 
   register: (payload: {
     name: string;
@@ -50,12 +80,16 @@ export const api = {
     password: string;
     workspaceName: string;
   }) =>
-    request<{ token: string; user: any; workspace: any }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ token: string; user: any; workspace: any; permissions?: string[] }>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      45000
+    ),
 
-  me: () => request<{ user: any; workspace: any }>('/api/auth/me'),
+  me: () => request<{ user: any; workspace: any; permissions?: string[] }>('/api/auth/me'),
 
   getTasks: (params?: { status?: string; search?: string }) => {
     const qs = new URLSearchParams();
@@ -115,7 +149,10 @@ export const api = {
 
   getActivity: () => request<{ activities: any[] }>('/api/activity'),
 
-  getWorkspace: () => request<{ workspace: any; members: any[] }>('/api/workspace'),
+  getWorkspace: () =>
+    request<{ workspace: any; members: any[]; rbacMatrix?: Record<string, string[]> }>(
+      '/api/workspace'
+    ),
 
   updateWorkspace: (payload: Record<string, any>) =>
     request<{ workspace: any }>('/api/workspace', {

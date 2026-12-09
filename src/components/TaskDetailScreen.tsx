@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { ArrowLeft, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
+import { ArrowLeft, Lock, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
 import { api, apiUrl } from '../api';
-import { Task, TaskPriority, TaskStatus } from '../types';
+import { Task, TaskPriority, TaskStatus, UserRole } from '../types';
 
 interface TaskDetailScreenProps {
   task: Task;
+  userRole: UserRole;
   onBack: () => void;
   onUpdated: (task: Task) => void;
   onDeleted: (taskId: string) => void;
@@ -17,8 +18,15 @@ function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+const SAMPLE_PROMPTS = [
+  'When is this due?',
+  'What files are attached?',
+  'What are the key metrics?',
+];
+
 export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
   task,
+  userRole,
   onBack,
   onUpdated,
   onDeleted,
@@ -27,6 +35,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
   const [dragging, setDragging] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   const [summarising, setSummarising] = useState(false);
   const [question, setQuestion] = useState('');
@@ -36,19 +45,36 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
   );
   const [qaError, setQaError] = useState('');
 
+  const canDelete = userRole === 'Admin' || userRole === 'Editor';
+
   const handleStatusChange = async (status: TaskStatus) => {
-    const res = await api.updateTask(task.id, { status });
-    onUpdated(res.task);
+    setActionError('');
+    try {
+      const res = await api.updateTask(task.id, { status });
+      onUpdated(res.task);
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update status');
+    }
   };
 
   const handlePriorityChange = async (priority: TaskPriority) => {
-    const res = await api.updateTask(task.id, { priority });
-    onUpdated(res.task);
+    setActionError('');
+    try {
+      const res = await api.updateTask(task.id, { priority });
+      onUpdated(res.task);
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update priority');
+    }
   };
 
   const handleDeleteTask = async () => {
-    await api.deleteTask(task.id);
-    onDeleted(task.id);
+    setActionError('');
+    try {
+      await api.deleteTask(task.id);
+      onDeleted(task.id);
+    } catch (err: any) {
+      setActionError(err.message || 'Only Editor or Admin can delete tasks');
+    }
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -78,15 +104,23 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
   };
 
   const handleRemoveAttachment = async (attId: string) => {
-    const res = await api.deleteAttachment(task.id, attId);
-    onUpdated(res.task);
+    setUploadError('');
+    try {
+      const res = await api.deleteAttachment(task.id, attId);
+      onUpdated(res.task);
+    } catch (err: any) {
+      setUploadError(err.message || 'Only Editor or Admin can remove attachments');
+    }
   };
 
   const handleSummarise = async () => {
+    setActionError('');
     setSummarising(true);
     try {
       const res = await api.summariseTask(task.id);
       onUpdated({ ...task, aiSummary: res.summary });
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to generate AI summary');
     } finally {
       setSummarising(false);
     }
@@ -127,6 +161,12 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
         <ArrowLeft size={16} /> Back to Tasks
       </button>
 
+      {actionError && (
+        <div className="rbac-banner rbac-banner-warn" style={{ marginBottom: 16 }}>
+          {actionError}
+        </div>
+      )}
+
       <div className="detail-grid">
         {/* Left column: Task info + Attachments */}
         <div className="detail-card">
@@ -143,9 +183,14 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
               type="button"
               className="btn btn-danger-ghost"
               onClick={handleDeleteTask}
-              title="Delete task"
+              disabled={!canDelete}
+              title={
+                canDelete
+                  ? 'Delete task'
+                  : 'RBAC: Only Editor or Admin roles can delete tasks'
+              }
             >
-              <Trash2 size={16} />
+              {canDelete ? <Trash2 size={16} /> : <Lock size={15} />}
             </button>
           </div>
 
@@ -153,6 +198,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
             <span className={`pill ${statusPillClass}`}>{task.status}</span>
             <span className={`pill ${priorityPillClass}`}>{task.priority}</span>
             <span className="task-card-due">Due {task.dueDate}</span>
+            <span className="task-card-due">· Assignee: {task.assignee}</span>
           </div>
 
           <div
@@ -161,6 +207,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
               gap: 12,
               marginTop: 12,
               flexWrap: 'wrap',
+              alignItems: 'center',
             }}
           >
             <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -191,18 +238,31 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
                 <option value="Urgent">Urgent</option>
               </select>
             </label>
+
+            {!canDelete && (
+              <span className="rbac-inline-note">
+                <Lock size={12} /> Member role: delete restricted to Editor/Admin
+              </span>
+            )}
           </div>
 
           <div className="detail-desc-box">
             {task.description || 'No description provided for this task.'}
           </div>
 
-          <h2 className="section-heading">Attachments</h2>
+          <h2 className="section-heading">Attachments ({task.attachments.length})</h2>
 
           <div className="attachment-list">
             {task.attachments.map((att) => (
               <div key={att.id} className="attachment-row">
                 <div className="attachment-meta">
+                  {att.url && (
+                    <img
+                      src={apiUrl(att.url)}
+                      alt={att.name}
+                      className="attachment-thumb"
+                    />
+                  )}
                   {att.url ? (
                     <a
                       href={apiUrl(att.url)}
@@ -217,21 +277,23 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
                   )}
                   <span className="attachment-size">{formatBytes(att.sizeBytes)}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveAttachment(att.id)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--danger)',
-                    cursor: 'pointer',
-                    padding: 4,
-                    display: 'inline-flex',
-                  }}
-                  aria-label={`Remove ${att.name}`}
-                >
-                  <X size={15} />
-                </button>
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveAttachment(att.id)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--danger)',
+                      cursor: 'pointer',
+                      padding: 4,
+                      display: 'inline-flex',
+                    }}
+                    aria-label={`Remove ${att.name}`}
+                  >
+                    <X size={15} />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -271,6 +333,10 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
             <h2 className="ai-card-title">
               <Sparkles size={17} color="#6d28d9" /> AI summary
             </h2>
+            <p className="ai-card-subtitle">
+              Extracts a quick executive brief from task metadata, description, and
+              uploaded attachments.
+            </p>
             <button
               type="button"
               className="btn btn-primary"
@@ -298,11 +364,26 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
 
           <div className="ai-card">
             <h2 className="ai-card-title">Ask your documents</h2>
+            <p className="ai-card-subtitle">
+              Query deadlines, attached files, or task metrics with source citations.
+            </p>
+            <div className="prompt-chip-row">
+              {SAMPLE_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="prompt-chip"
+                  onClick={() => setQuestion(prompt)}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
             <form onSubmit={handleAsk} className="ask-row">
               <input
                 type="text"
                 className="form-input"
-                placeholder="Question"
+                placeholder="Ask a question about this task..."
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
               />
@@ -322,7 +403,7 @@ export const TaskDetailScreen: React.FC<TaskDetailScreenProps> = ({
                 Sources:{' '}
                 {task.attachments.length > 0
                   ? task.attachments.map((a, i) => `${a.name}, p.${i + 1}`).join(' · ')
-                  : 'report.pdf, p.2'}
+                  : `Task brief (${task.title})`}
               </div>
             )}
           </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, setToken } from '../api';
 import { User, Workspace } from '../types';
 
@@ -10,36 +10,86 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [slowWait, setSlowWait] = useState(false);
+  const [serverState, setServerState] = useState<'waking' | 'ready' | 'offline'>('waking');
+
+  useEffect(() => {
+    let active = true;
+    api
+      .health()
+      .then(() => {
+        if (active) setServerState('ready');
+      })
+      .catch(() => {
+        if (active) setServerState('offline');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowWait(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowWait(true), 3000);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (mode === 'register') {
+      if (name.trim().length < 2) {
+        setError('Full name must be at least 2 characters');
+        return;
+      }
+      if (!identifier.trim().includes('@')) {
+        setError('Please enter a valid email address');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters');
+        return;
+      }
+    } else if (!identifier.trim() || !password) {
+      setError('Please enter your username/email and password');
+      return;
+    }
+
     setLoading(true);
     try {
       if (mode === 'login') {
-        const res = await api.login(email, password);
+        const res = await api.login(identifier.trim(), password);
         setToken(res.token);
         onSuccess(res.user, res.workspace);
       } else {
-        const res = await api.register({ name, email, password, workspaceName });
+        const res = await api.register({
+          name: name.trim(),
+          email: identifier.trim(),
+          password,
+          workspaceName: workspaceName.trim(),
+        });
         setToken(res.token);
         onSuccess(res.user, res.workspace);
       }
     } catch (err: any) {
-      setError(err.message || 'Invalid email or password');
+      setError(err.message || 'Authentication failed. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const fillDemo = () => {
+  const fillAccount = (loginId: string, pass: string) => {
     setMode('login');
-    setEmail('demo@college.edu');
-    setPassword('pulseworks123');
+    setIdentifier(loginId);
+    setPassword(pass);
     setError('');
   };
 
@@ -48,6 +98,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
       <div className="system-banner">
         <span>
           SystemBanner: <strong>PulseWorks AI</strong> | development
+        </span>
+        <span
+          className={`env-badge ${
+            serverState === 'ready'
+              ? 'status-ready'
+              : serverState === 'offline'
+              ? 'status-offline'
+              : ''
+          }`}
+        >
+          {serverState === 'ready'
+            ? 'api ready'
+            : serverState === 'offline'
+            ? 'api unreachable'
+            : 'connecting api...'}
         </span>
       </div>
 
@@ -93,16 +158,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
 
             <div className="form-group">
               <label className="form-label" htmlFor="auth-email">
-                Email
+                {mode === 'login' ? 'Username or Email' : 'Email'}
               </label>
               <input
                 id="auth-email"
-                type="email"
+                type={mode === 'login' ? 'text' : 'email'}
                 className={`form-input ${error ? 'input-error' : ''}`}
-                placeholder="name@college.edu"
-                value={email}
+                placeholder={
+                  mode === 'login' ? 'admin or name@college.edu' : 'name@college.edu'
+                }
+                value={identifier}
                 onChange={(e) => {
-                  setEmail(e.target.value);
+                  setIdentifier(e.target.value);
                   if (error) setError('');
                 }}
                 required
@@ -140,6 +207,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
                 ? 'Log in'
                 : 'Create workspace'}
             </button>
+
+            {slowWait && (
+              <div className="cold-start-note">
+                Waking up backend server on Render — first request can take up to 30–40
+                seconds.
+              </div>
+            )}
           </form>
 
           <div className="auth-footer-link">
@@ -169,13 +243,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
           </div>
 
           {mode === 'login' && (
-            <div className="demo-hint">
-              <span>
-                Demo: <strong>demo@college.edu</strong> / <code>pulseworks123</code>
-              </span>
-              <button type="button" className="link-btn" onClick={fillDemo}>
-                Auto-fill
-              </button>
+            <div className="demo-rbac-box">
+              <div className="demo-rbac-title">Quick Demo Logins (RBAC Roles)</div>
+              <div className="demo-role-grid">
+                <button
+                  type="button"
+                  className="demo-role-btn"
+                  onClick={() => fillAccount('admin', 'admin123')}
+                >
+                  <strong>Admin</strong>
+                  <span>admin / admin123</span>
+                </button>
+                <button
+                  type="button"
+                  className="demo-role-btn"
+                  onClick={() => fillAccount('priya@college.edu', 'pulseworks123')}
+                >
+                  <strong>Editor</strong>
+                  <span>priya@college.edu</span>
+                </button>
+                <button
+                  type="button"
+                  className="demo-role-btn"
+                  onClick={() => fillAccount('arjun@college.edu', 'pulseworks123')}
+                >
+                  <strong>Member</strong>
+                  <span>arjun@college.edu</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

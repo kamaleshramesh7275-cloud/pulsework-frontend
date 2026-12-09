@@ -1,5 +1,6 @@
 export type TaskStatus = 'To do' | 'Doing' | 'Done';
 export type TaskPriority = 'Low' | 'Medium' | 'High' | 'Urgent';
+export type UserRole = 'Admin' | 'Editor' | 'Member';
 
 export interface Attachment {
   id: string;
@@ -43,8 +44,9 @@ export interface ActivityItem {
 export interface User {
   id: string;
   name: string;
+  username?: string;
   email: string;
-  role: 'Admin' | 'Editor' | 'Member';
+  role: UserRole;
   avatarInitials: string;
   workspaceId: string;
   status?: 'Active' | 'Suspended';

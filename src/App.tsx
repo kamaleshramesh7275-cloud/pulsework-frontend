@@ -4,10 +4,12 @@ import {
   Bell,
   CheckSquare,
   LogOut,
+  Paperclip,
   Plus,
   Search,
   Settings,
   Shield,
+  Sparkles,
 } from 'lucide-react';
 import { api, getToken, setToken } from './api';
 import { ActivityItem, Task, User, Workspace } from './types';
@@ -53,6 +55,12 @@ function formatRelativeTime(iso: string): string {
   if (hrs < 24) return `${hrs}h ago`;
   return `${Math.floor(hrs / 24)}d ago`;
 }
+
+const ROLE_SUMMARY: Record<User['role'], string> = {
+  Admin: 'Full access: manage tasks, delete items, workspace settings & team roles',
+  Editor: 'Editor access: create, edit & delete tasks/attachments and use AI tools',
+  Member: 'Member access: create/update tasks, upload files & use AI (no delete/admin)',
+};
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -100,7 +108,7 @@ export default function App() {
   const handleAuthSuccess = (loggedUser: User, ws: Workspace) => {
     setUser(loggedUser);
     setWorkspace(ws);
-    refreshData();
+    refreshData().catch(() => {});
   };
 
   const handleLogout = () => {
@@ -109,6 +117,7 @@ export default function App() {
     setWorkspace(null);
     setSelectedTask(null);
     setShowUserMenu(false);
+    setActiveNav('Tasks');
   };
 
   if (booting) {
@@ -132,9 +141,15 @@ export default function App() {
       !q ||
       t.title.toLowerCase().includes(q) ||
       t.description.toLowerCase().includes(q) ||
-      t.priority.toLowerCase().includes(q);
+      t.priority.toLowerCase().includes(q) ||
+      t.assignee.toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
+
+  const roleBadgeClass = `role-badge role-${user.role.toLowerCase()}`;
+  const todoCount = tasks.filter((t) => t.status === 'To do').length;
+  const doingCount = tasks.filter((t) => t.status === 'Doing').length;
+  const doneCount = tasks.filter((t) => t.status === 'Done').length;
 
   return (
     <div className="app-shell">
@@ -144,6 +159,7 @@ export default function App() {
           SystemBanner: <strong>{workspace.name}</strong>
         </span>
         <span className="env-badge">{workspace.environment}</span>
+        <span className={roleBadgeClass}>{user.role}</span>
       </div>
 
       {/* Top Header */}
@@ -166,7 +182,7 @@ export default function App() {
             <input
               type="search"
               className="header-search"
-              placeholder="Search"
+              placeholder="Search tasks by title, description, priority, or assignee"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -174,6 +190,10 @@ export default function App() {
         )}
 
         <div className="header-actions">
+          <span className={roleBadgeClass} title={ROLE_SUMMARY[user.role]}>
+            {user.role}
+          </span>
+
           <button
             type="button"
             className="icon-box-btn"
@@ -190,7 +210,7 @@ export default function App() {
             type="button"
             className="avatar-btn"
             onClick={() => setShowUserMenu((v) => !v)}
-            title={user.name}
+            title={`${user.name} (${user.role})`}
           >
             {user.avatarInitials}
           </button>
@@ -198,8 +218,19 @@ export default function App() {
           {showUserMenu && (
             <div className="user-menu">
               <div className="user-menu-info">
-                <div className="user-menu-name">{user.name}</div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div className="user-menu-name">{user.name}</div>
+                  <span className={roleBadgeClass}>{user.role}</span>
+                </div>
                 <div className="user-menu-email">{user.email}</div>
+                <div className="user-menu-role-desc">{ROLE_SUMMARY[user.role]}</div>
               </div>
               <button
                 type="button"
@@ -213,10 +244,11 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Body: either Task Detail (SCR-05) or Dashboard Shell (SCR-03) */}
+      {/* Main Body */}
       {selectedTask ? (
         <TaskDetailScreen
           task={selectedTask}
+          userRole={user.role}
           onBack={() => {
             setSelectedTask(null);
             refreshData();
@@ -268,8 +300,16 @@ export default function App() {
               className={`nav-item ${activeNav === 'Admin' ? 'active' : ''}`}
               onClick={() => setActiveNav('Admin')}
             >
-              <Shield size={15} /> Admin
+              <Shield size={15} /> Admin &amp; RBAC
             </button>
+
+            <div className="sidebar-role-card">
+              <div className="sidebar-role-head">
+                <span>Your Role</span>
+                <span className={roleBadgeClass}>{user.role}</span>
+              </div>
+              <p className="sidebar-role-text">{ROLE_SUMMARY[user.role]}</p>
+            </div>
           </aside>
 
           {/* Main Content */}
@@ -277,7 +317,13 @@ export default function App() {
             {activeNav === 'Tasks' && (
               <>
                 <div className="page-header-row">
-                  <h1 className="page-title">Tasks</h1>
+                  <div>
+                    <h1 className="page-title">Tasks</h1>
+                    <p className="page-subtitle">
+                      Click any task to upload PNG/JPG evidence, generate an AI summary,
+                      or ask questions about documents.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -285,6 +331,21 @@ export default function App() {
                   >
                     <Plus size={16} /> New Task
                   </button>
+                </div>
+
+                <div className="overview-strip">
+                  <span>
+                    <strong>{tasks.length}</strong> Total
+                  </span>
+                  <span>
+                    <strong>{todoCount}</strong> To do
+                  </span>
+                  <span>
+                    <strong>{doingCount}</strong> Doing
+                  </span>
+                  <span>
+                    <strong>{doneCount}</strong> Done
+                  </span>
                 </div>
 
                 <div className="filter-tabs">
@@ -356,8 +417,23 @@ export default function App() {
                               {task.priority}
                             </span>
                           </div>
-                          <div className="task-card-due">
-                            Due {formatShortDate(task.dueDate)}
+                          <div className="task-card-meta">
+                            <span>Due {formatShortDate(task.dueDate)}</span>
+                            <span className="task-card-badges">
+                              {task.attachments.length > 0 && (
+                                <span className="meta-chip" title="Attached documents">
+                                  <Paperclip size={11} /> {task.attachments.length}
+                                </span>
+                              )}
+                              {task.aiSummary && (
+                                <span className="meta-chip meta-chip-ai" title="AI Summary generated">
+                                  <Sparkles size={11} /> AI
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="task-card-assignee">
+                            Assigned to {task.assignee}
                           </div>
                         </div>
                       );
@@ -371,10 +447,13 @@ export default function App() {
             {activeNav === 'Settings' && (
               <SettingsView
                 workspace={workspace}
+                userRole={user.role}
                 onUpdated={(ws) => setWorkspace(ws)}
               />
             )}
-            {activeNav === 'Admin' && <AdminView />}
+            {activeNav === 'Admin' && (
+              <AdminView currentUserId={user.id} currentUserRole={user.role} />
+            )}
           </main>
 
           {/* Right Activity Feed */}
